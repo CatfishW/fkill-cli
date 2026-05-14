@@ -6,6 +6,7 @@ import delay from 'delay';
 import noopProcess from 'noop-process';
 import {processExists} from 'process-exists';
 import getPort from 'get-port';
+import {createChoices, createGroupedProcessChoices} from './interactive.js';
 
 const noopProcessKilled = async (t, pid) => {
 	// Ensure the noop process has time to exit
@@ -96,4 +97,66 @@ if (process.platform !== 'win32') {
 test('silent flag with -s shortflag works', async t => {
 	const {exitCode} = await execa('./cli.js', ['-s', '--force', ':1337']);
 	t.is(exitCode, 0);
+});
+
+test('interactive choices group identically named processes', t => {
+	const flags = {verbose: false};
+	const choices = createChoices([
+		{
+			name: 'Chrome',
+			pid: 1,
+			ports: [],
+			cpu: 0,
+			memory: 0,
+		},
+		{
+			name: 'Chrome',
+			pid: 2,
+			ports: [],
+			cpu: 0,
+			memory: 0,
+		},
+		{
+			name: 'Safari',
+			pid: 3,
+			ports: [],
+			cpu: 0,
+			memory: 0,
+		},
+	], flags, 1, 3);
+
+	t.is(choices.length, 2);
+	t.true(typeof choices[0].value === 'object');
+	t.is(choices[0].value.type, 'process-group');
+	t.is(choices[0].value.processes.length, 2);
+	t.is(choices[1].value, 3);
+});
+
+test('group submenu offers kill-all and individual processes', t => {
+	const flags = {verbose: false};
+	const groupedProcess = {
+		type: 'process-group',
+		name: 'Chrome',
+		processes: [
+			{
+				name: 'Chrome',
+				pid: 1,
+				ports: [],
+				cpu: 0,
+				memory: 0,
+			},
+			{
+				name: 'Chrome',
+				pid: 2,
+				ports: [],
+				cpu: 0,
+				memory: 0,
+			},
+		],
+	};
+
+	const choices = createGroupedProcessChoices(groupedProcess, flags, 1, 3);
+	t.deepEqual(choices[0].value, [1, 2]);
+	t.is(choices[2].value, 1);
+	t.is(choices[3].value, 2);
 });

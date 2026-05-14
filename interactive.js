@@ -93,6 +93,8 @@ const isHelperProcess = process_ => process_.name.endsWith('-helper')
 	|| process_.name.endsWith('Helper')
 	|| process_.name.endsWith('HelperApp');
 
+const isProcessGroupChoice = value => typeof value === 'object' && value !== null && value.type === 'process-group';
+
 const renderPercentage = percents => {
 	const digits = Math.floor(percents * 10).toString().padStart(2, '0');
 	const whole = digits.slice(0, -1);
@@ -114,6 +116,23 @@ const renderProcessForDisplay = (process_, flags, memoryThreshold, cpuThreshold)
 	return {
 		name: `${name} ${chalk.dim(process_.pid)}${spacer}${chalk.dim(ports)}${cpu}${memory}`,
 		value: process_.pid,
+	};
+};
+
+const renderGroupedProcessForDisplay = groupedProcesses => {
+	const representativeProcess = groupedProcesses[0];
+	const lineLength = process.stdout.columns || 80;
+	const suffix = groupedProcesses.length === 1 ? 'process' : 'processes';
+	const groupLabel = `${representativeProcess.name} (${groupedProcesses.length} ${suffix})`;
+	const displayName = cliTruncate(groupLabel, lineLength - commandLineMargins, {position: 'middle', preferTruncationOnSpace: true});
+
+	return {
+		name: displayName,
+		value: {
+			type: 'process-group',
+			name: representativeProcess.name,
+			processes: groupedProcesses,
+		},
 	};
 };
 
@@ -173,6 +192,44 @@ const filterAndSortProcesses = (processes, term, searcher, flags) => {
 
 	// Search by name
 	return searchProcessesByName(filtered, term, searcher, flags);
+};
+
+const createChoices = (processes, flags, memoryThreshold, cpuThreshold) => {
+	const groupedProcesses = new Map();
+
+	for (const process_ of processes) {
+		const existingGroup = groupedProcesses.get(process_.name);
+		if (existingGroup) {
+			existingGroup.push(process_);
+		} else {
+			groupedProcesses.set(process_.name, [process_]);
+		}
+	}
+
+	return [...groupedProcesses.values()].map(group => group.length === 1
+		? renderProcessForDisplay(group[0], flags, memoryThreshold, cpuThreshold)
+		: renderGroupedProcessForDisplay(group));
+};
+
+const createGroupedProcessChoices = (groupedProcess, flags, memoryThreshold, cpuThreshold) => [
+	{
+		name: `Kill all ${groupedProcess.name} processes (${groupedProcess.processes.length})`,
+		value: groupedProcess.processes.map(process_ => process_.pid),
+	},
+	new inquirer.Separator(),
+	...groupedProcess.processes.map(process_ => renderProcessForDisplay(process_, flags, memoryThreshold, cpuThreshold)),
+];
+
+const selectProcessFromGroup = async (groupedProcess, flags, memoryThreshold, cpuThreshold) => {
+	const answer = await inquirer.prompt([{
+		type: 'list',
+		name: 'selection',
+		message: `${groupedProcess.name} processes:`,
+		pageSize: 10,
+		choices: createGroupedProcessChoices(groupedProcess, flags, memoryThreshold, cpuThreshold),
+	}]);
+
+	return answer.selection;
 };
 
 const handleFkillError = async (inputs, flags = {}) => {
@@ -256,16 +313,20 @@ const listProcesses = async (processes, flags) => {
 	const cpuThreshold = flags.verbose ? 0 : 3;
 	const searcher = new FuzzySearch(processes, ['name'], {caseSensitive: false});
 
-	const selectedPid = await search({
+	let selection = await search({
 		message: 'Running processes:',
 		pageSize: 10,
 		async source(term = '') {
 			const matchingProcesses = filterAndSortProcesses(processes, term, searcher, flags);
-			return matchingProcesses.map(process_ => renderProcessForDisplay(process_, flags, memoryThreshold, cpuThreshold));
+			return createChoices(matchingProcesses, flags, memoryThreshold, cpuThreshold);
 		},
 	});
 
-	performKillSequence(selectedPid);
+	if (isProcessGroupChoice(selection)) {
+		selection = await selectProcessFromGroup(selection, flags, memoryThreshold, cpuThreshold);
+	}
+
+	await performKillSequence(selection);
 };
 
 const init = async flags => {
@@ -281,7 +342,12 @@ const init = async flags => {
 		ports: findPortsForProcess(process_.pid, portToPidMap),
 	}));
 
-	listProcesses(processesWithPorts, flags);
+	await listProcesses(processesWithPorts, flags);
 };
 
-export {init, handleFkillError};
+export {
+	createChoices,
+	createGroupedProcessChoices,
+	handleFkillError,
+	init,
+};

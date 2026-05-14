@@ -75,6 +75,20 @@ const shouldIgnoreCase = (inputs, flags) => {
 	return true;
 };
 
+const handleError = async (error, flags, inputs) => {
+	if (flags.silent) {
+		return;
+	}
+
+	if (error.message.includes('Could not find a process with port')) {
+		console.error(error.message);
+		process.exit(1);
+	}
+
+	const interactiveInterface = await import('./interactive.js');
+	interactiveInterface.handleFkillError(inputs, flags);
+};
+
 if (cli.input.length === 0) {
 	const interactiveInterface = await import('./interactive.js');
 	interactiveInterface.init(cli.flags);
@@ -87,15 +101,7 @@ if (cli.input.length === 0) {
 		try {
 			await promise;
 		} catch (error) {
-			if (!cli.flags.silent) {
-				if (error.message.includes('Could not find a process with port')) {
-					console.error(error.message);
-					process.exit(1);
-				}
-
-				const interactiveInterface = await import('./interactive.js');
-				interactiveInterface.handleFkillError(cli.input, cli.flags);
-			}
+			await handleError(error, cli.flags, cli.input);
 		}
 	}
 }
